@@ -216,6 +216,13 @@ Menu untuk mengoreksi jawaban mahasiswa.
 - Daftar ujian yang perlu dikoreksi
 - Koreksi otomatis untuk soal objektif
 - Input nilai manual untuk soal uraian
+- Rubrik penilaian per soal essay (diisi di Buat Soal atau langsung di jendela Koreksi Sekelas); ditampilkan saat koreksi dan ikut ke prompt AI
+- **Tanya AI per mahasiswa**: buka ChatGPT/Claude/Gemini dengan prompt penilaian, lalu **Tempel hasil AI** untuk mengisi nilai essay. Format balasan yang dikenali antara lain `Soal 1: Skor 7/10`, `Skor: 7`, tabel, dan teks tebal (markdown)
+- **Koreksi Sekelas dengan AI** (tombol di halaman detail ujian):
+  1. Periksa/isi rubrik tiap soal essay.
+  2. Kirim prompt ke AI. Mahasiswa diberi kode M01, M02, … (nama & NIM tidak ikut). Kelas besar bisa dibagi beberapa bagian.
+  3. Salin seluruh balasan AI lalu tekan **Tempel dari clipboard** (ulangi untuk tiap bagian).
+  4. Periksa tabel nilai (bisa diedit), lalu **Simpan** sekaligus. Nilai pilihan ganda tidak berubah.
 
 ### 5.4 Nilai Akhir
 
