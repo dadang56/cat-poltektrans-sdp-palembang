@@ -31,6 +31,8 @@ import { getActiveAcademicYear } from '../../utils/academicYear'
 import { toast, errorMessage } from '../../components/Toast'
 import { AI_CHATS, buildGradingPrompt, buildBulkGradingPrompt, openAiChat, copyText } from '../../utils/aiGradingPrompt'
 import { useConfirm } from '../../components/ConfirmDialog'
+import { parseScoresByNumber } from '../../utils/aiScoreParser'
+import KoreksiSekelasModal from './KoreksiSekelasModal'
 
 // Data kosong - akan diisi dari data nyata
 const EXAMS_TO_CORRECT = []
@@ -45,6 +47,7 @@ function CorrectionModal({ isOpen, onClose, student, questions, onSave, onSaveNe
     // ---- Tempel hasil AI: read "Soal 1: Skor 30/50" lines into the scores ----
     const [pasteOpen, setPasteOpen] = useState(false)
     const [pasteText, setPasteText] = useState('')
+    const [aiFilled, setAiFilled] = useState({}) // originalIndex -> note shown under the score
 
     // ---- Tanya AI (opens ChatGPT / Claude / Gemini with a grading prompt) ----
     const [openPrompt, setOpenPrompt] = useState(null) // originalIndex whose prompt is shown, or 'all'
@@ -54,6 +57,7 @@ function CorrectionModal({ isOpen, onClose, student, questions, onSave, onSaveNe
         return buildGradingPrompt({
             question: question?.pertanyaan || question?.text || '',
             answerGuide: question?.pedoman_jawaban || '',
+            rubric: question?.rubrik_penilaian || '',
             maxPoints: answer.maxPoints,
             studentAnswer: typeof answer.answer === 'string' ? answer.answer : String(answer.answer ?? '')
         })
@@ -68,6 +72,7 @@ function CorrectionModal({ isOpen, onClose, student, questions, onSave, onSaveNe
                 return {
                     question: question?.pertanyaan || question?.text || '',
                     answerGuide: question?.pedoman_jawaban || '',
+                    rubric: question?.rubrik_penilaian || '',
                     maxPoints: a.maxPoints,
                     studentAnswer: typeof a.answer === 'string' ? a.answer : String(a.answer ?? '')
                 }
@@ -124,44 +129,45 @@ function CorrectionModal({ isOpen, onClose, student, questions, onSave, onSaveNe
         setOpenPrompt(null)
         setPasteOpen(false)
         setPasteText('')
+        setAiFilled({})
         if (bodyRef.current) bodyRef.current.scrollTop = 0
     }, [student])
 
-    // Fills essay scores from an AI reply. Understands the bulk format
-    // ("Soal 2: Skor 30/50") and, for a single essay, a plain "Skor: 30/50".
+    // Fills essay scores from an AI reply ("Soal 2: Skor 30/50", "Skor: 30",
+    // tables, bold markdown, ...). See utils/aiScoreParser.js.
     const applyAiScores = (text) => {
-        text = String(text || '').replace(/[*_#`]/g, '') // AI replies often use markdown bold
         const essays = answers
             .map((a, idx) => ({ ...a, originalIndex: idx }))
             .filter(a => a.type === 'essay' || a.type === 'uraian')
-        const found = new Map()
-        const numbered = /soal(?:\s+essay)?\s*(\d+)\s*[:.)\-–]?\s*(?:\r?\n\s*)?skor\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*\/\s*\d+/gi
-        let m
-        while ((m = numbered.exec(text))) found.set(Number(m[1]), m[2])
-        if (found.size === 0 && essays.length === 1) {
-            const single = /skor\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*\/\s*\d+/i.exec(text)
-            if (single) found.set(1, single[1])
-        }
+        const found = parseScoresByNumber(text, { essayCount: essays.length })
         if (found.size === 0) {
-            toast.warning('Tidak menemukan skor. Pastikan balasan AI berisi baris seperti "Soal 1: Skor 30/50".')
+            toast.warning('Tidak menemukan skor di teks itu. Pastikan balasan AI berisi baris seperti "Soal 1: Skor 30/50".')
             return
         }
         const next = [...answers]
+        const marks = {}
         let filled = 0
         found.forEach((value, no) => {
             const target = essays[no - 1]
             if (!target) return
-            const max = next[target.originalIndex].maxPoints
-            const score = Math.max(0, Math.min(Math.round(parseFloat(String(value).replace(',', '.'))), max))
+            const max = Number(next[target.originalIndex].maxPoints) || 0
+            const rounded = Math.round(value)
+            const score = Math.max(0, Math.min(rounded, max))
             next[target.originalIndex] = { ...next[target.originalIndex], earnedPoints: score }
+            marks[target.originalIndex] = rounded > max
+                ? `Dari AI: ${value} (lebih dari maksimum, dipotong jadi ${max})`
+                : rounded !== value ? `Dari AI: ${value} (dibulatkan)` : 'Dari AI'
             filled++
         })
         if (filled === 0) {
-            toast.warning('Nomor soal pada hasil AI tidak cocok dengan soal essay di sini.')
+            toast.warning(`Nomor soal pada hasil AI tidak cocok: di sini ada ${essays.length} soal essay.`)
             return
         }
         setAnswers(next)
-        toast.success(`${filled} nilai essay terisi dari hasil AI. Periksa lalu simpan.`)
+        setAiFilled(marks)
+        const missNo = essays.map((e, i) => (e.originalIndex in marks ? null : i + 1)).filter(Boolean)
+        if (missNo.length) toast.warning(`${filled} nilai terisi dari AI. Soal essay ${missNo.join(', ')} belum ada skornya, isi manual.`)
+        else toast.success(`${filled} nilai essay terisi dari hasil AI. Periksa lalu simpan.`)
         setPasteOpen(false)
         setPasteText('')
     }
@@ -182,8 +188,9 @@ function CorrectionModal({ isOpen, onClose, student, questions, onSave, onSaveNe
 
     const handlePointChange = (index, points) => {
         const newAnswers = [...answers]
-        newAnswers[index] = { ...newAnswers[index], earnedPoints: Math.min(points, newAnswers[index].maxPoints) }
+        newAnswers[index] = { ...newAnswers[index], earnedPoints: Math.max(0, Math.min(points, newAnswers[index].maxPoints)) }
         setAnswers(newAnswers)
+        setAiFilled(m => { if (!(index in m)) return m; const n = { ...m }; delete n[index]; return n })
     }
 
     const handleSave = (andNext = false) => {
@@ -381,6 +388,12 @@ function CorrectionModal({ isOpen, onClose, student, questions, onSave, onSaveNe
                                                     <p>{question.pedoman_jawaban}</p>
                                                 </div>
                                             )}
+                                            {question?.rubrik_penilaian && (
+                                                <div className="essay-guide-box essay-rubric-box">
+                                                    <strong>Rubrik penilaian:</strong>
+                                                    <p>{question.rubrik_penilaian}</p>
+                                                </div>
+                                            )}
                                             <div className="essay-answer-box">
                                                 <strong>Jawaban:</strong>
                                                 <p>{answer.answer || '(Tidak dijawab)'}</p>
@@ -431,6 +444,9 @@ function CorrectionModal({ isOpen, onClose, student, questions, onSave, onSaveNe
                                                     placeholder="0"
                                                 />
                                                 <span className="points-max-label">/ {answer.maxPoints}</span>
+                                                {aiFilled[answer.originalIndex] && (
+                                                    <span className="ai-filled-tag"><Sparkles size={12} /> {aiFilled[answer.originalIndex]}</span>
+                                                )}
                                                 <div className="quick-scores" role="group" aria-label="Nilai cepat">
                                                     {[
                                                         ['0', 0],
@@ -494,6 +510,21 @@ function CorrectionModal({ isOpen, onClose, student, questions, onSave, onSaveNe
                     margin-bottom: var(--space-3);
                     font-size: var(--font-size-sm);
                     color: var(--text-secondary);
+                }
+                .essay-rubric-box {
+                    border-color: rgba(139, 92, 246, 0.45);
+                    background: rgba(139, 92, 246, 0.04);
+                }
+                .ai-filled-tag {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 0.25rem;
+                    font-size: 0.72rem;
+                    font-weight: 600;
+                    color: #7c3aed;
+                    background: rgba(139, 92, 246, 0.1);
+                    border-radius: 999px;
+                    padding: 2px 8px;
                 }
                 .essay-guide-box strong {
                     display: block;
@@ -810,6 +841,7 @@ function KoreksiUjianPage() {
     const [examResults, setExamResults] = useState([])
     const [selectedExam, setSelectedExam] = useState(null)
     const [correctionModal, setCorrectionModal] = useState({ open: false, student: null })
+    const [classAiOpen, setClassAiOpen] = useState(false)
     const [soalList, setSoalList] = useState([])
     const [loading, setLoading] = useState(true)
 
@@ -1112,127 +1144,79 @@ function KoreksiUjianPage() {
         return true
     }
 
+    // Writes one student's corrected answers to hasil_ujian. Merges this
+    // dosen's answers into the full answers_detail (other dosen's soal stay
+    // untouched). Returns the saved 0-100 score.
+    const persistCorrection = async (updatedStudent) => {
+        if (!isSupabaseConfigured()) return updatedStudent.totalScore
+        const { data: currentRecord, error: fetchError } = await supabase
+            .from('hasil_ujian')
+            .select('answers_detail, is_ulang')
+            .eq('id', updatedStudent.resultId)
+            .single()
+        if (fetchError) throw fetchError
+
+        let dbAnswers = []
+        try {
+            if (currentRecord?.answers_detail) {
+                dbAnswers = typeof currentRecord.answers_detail === 'string'
+                    ? JSON.parse(currentRecord.answers_detail)
+                    : currentRecord.answers_detail
+            }
+        } catch (e) {
+            console.error('Error parsing DB answers:', e)
+            dbAnswers = []
+        }
+        if (!Array.isArray(dbAnswers)) dbAnswers = []
+
+        const correctedMap = new Map()
+        updatedStudent.answers.forEach(a => correctedMap.set(String(a.questionId), a))
+
+        let mergedAnswers
+        if (dbAnswers.length > 0) {
+            mergedAnswers = dbAnswers.map(a => correctedMap.get(String(a.questionId)) || a)
+            const dbQuestionIds = new Set(dbAnswers.map(a => String(a.questionId)))
+            updatedStudent.answers.forEach(a => {
+                if (!dbQuestionIds.has(String(a.questionId))) mergedAnswers.push(a)
+            })
+        } else {
+            // DB was corrupted/empty — use corrected answers directly
+            mergedAnswers = updatedStudent.answers
+        }
+
+        // Total from ALL merged answers, normalized to 0-100
+        const rawTotal = mergedAnswers.reduce((sum, a) => sum + (a.earnedPoints || 0), 0)
+        const maxTotal = mergedAnswers.reduce((sum, a) => sum + (a.maxPoints || 0), 0)
+        const totalScore = toPercentScore(rawTotal, maxTotal)
+        const isUlang = currentRecord?.is_ulang || false
+        const nilaiFinal = isUlang && totalScore >= 70 ? 70 : totalScore
+
+        await hasilUjianService.update(updatedStudent.resultId, {
+            nilai_total: totalScore,
+            nilai_final: nilaiFinal,
+            answers_detail: mergedAnswers,
+            status: 'graded'
+        })
+        return totalScore
+    }
+
+    // Puts saved students back into the list (list shows raw points / max)
+    const applySavedStudents = (savedList) => {
+        if (!selectedExam || savedList.length === 0) return
+        const byId = new Map(savedList.map(s => [s.id, s]))
+        const merge = (students) => students.map(s => byId.get(s.id) || s)
+        setSelectedExam(prev => prev ? { ...prev, students: merge(prev.students), corrected: merge(prev.students).filter(s => s.totalScore !== null).length } : prev)
+        setExamResults(prev => prev.map(exam => {
+            if (exam.id !== selectedExam.id) return exam
+            const students = merge(exam.students)
+            return { ...exam, students, corrected: students.filter(s => s.totalScore !== null).length }
+        }))
+    }
+
     const handleSaveCorrection = async (updatedStudent) => {
         try {
-            let savedScore = updatedStudent.totalScore
-            // 1. Update in Supabase — MERGE corrected answers into full answers_detail
-            if (isSupabaseConfigured()) {
-                // Fetch current full answers_detail from DB
-                const { data: currentRecord, error: fetchError } = await supabase
-                    .from('hasil_ujian')
-                    .select('answers_detail, is_ulang')
-                    .eq('id', updatedStudent.resultId)
-                    .single()
-
-                if (fetchError) {
-                    console.error('Error fetching current answers:', fetchError)
-                    throw fetchError
-                }
-
-                // Parse current answers from DB
-                let dbAnswers = []
-                try {
-                    if (currentRecord?.answers_detail) {
-                        dbAnswers = typeof currentRecord.answers_detail === 'string'
-                            ? JSON.parse(currentRecord.answers_detail)
-                            : currentRecord.answers_detail
-                    }
-                } catch (e) {
-                    console.error('Error parsing DB answers:', e)
-                    dbAnswers = []
-                }
-
-                // Build map of corrected answers from this dosen
-                const correctedMap = new Map()
-                updatedStudent.answers.forEach(a => {
-                    correctedMap.set(String(a.questionId), a)
-                })
-
-                console.log('[Save] DB answers count:', dbAnswers.length, 
-                    'Corrected answers count:', updatedStudent.answers.length)
-
-                // Merge corrected answers into DB answers
-                let mergedAnswers
-                if (dbAnswers.length > 0) {
-                    mergedAnswers = dbAnswers.map(a => {
-                        const corrected = correctedMap.get(String(a.questionId))
-                        return corrected || a
-                    })
-                    // Also add any corrected answers not in DB (shouldn't happen but safety)
-                    const dbQuestionIds = new Set(dbAnswers.map(a => String(a.questionId)))
-                    updatedStudent.answers.forEach(a => {
-                        if (!dbQuestionIds.has(String(a.questionId))) {
-                            mergedAnswers.push(a)
-                        }
-                    })
-                } else {
-                    // DB was corrupted/empty — use corrected answers directly
-                    mergedAnswers = updatedStudent.answers
-                }
-
-                // Calculate total score from ALL merged answers, normalized to 0-100
-                const rawTotal = mergedAnswers.reduce((sum, a) => sum + (a.earnedPoints || 0), 0)
-                const maxTotal = mergedAnswers.reduce((sum, a) => sum + (a.maxPoints || 0), 0)
-                const totalScore = toPercentScore(rawTotal, maxTotal)
-                savedScore = totalScore
-
-                // Log essay answers specifically
-                const essayAnswers = mergedAnswers.filter(a => a.type === 'essay' || a.type === 'uraian')
-                console.log('[Save] Essay answers being saved:', essayAnswers.map(e => ({
-                    qId: e.questionId, 
-                    earned: e.earnedPoints, 
-                    max: e.maxPoints,
-                    type: e.type
-                })))
-
-                const isUlang = currentRecord?.is_ulang || false
-                let nilaiFinal = totalScore
-                if (isUlang && totalScore >= 70) {
-                    nilaiFinal = 70
-                }
-
-                const updateResult = await hasilUjianService.update(updatedStudent.resultId, {
-                    nilai_total: totalScore,
-                    nilai_final: nilaiFinal,
-                    answers_detail: mergedAnswers,
-                    status: 'graded'
-                })
-                console.log('[Save] Update result:', updateResult?.id, 'status:', updateResult?.status)
-
-                // VERIFY: Read back from DB to confirm save worked
-                const { data: verifyRecord } = await supabase
-                    .from('hasil_ujian')
-                    .select('answers_detail, nilai_total, status')
-                    .eq('id', updatedStudent.resultId)
-                    .single()
-                
-                if (verifyRecord?.answers_detail) {
-                    const verifyAnswers = typeof verifyRecord.answers_detail === 'string' 
-                        ? JSON.parse(verifyRecord.answers_detail) 
-                        : verifyRecord.answers_detail
-                    const verifyEssays = verifyAnswers.filter(a => a.type === 'essay' || a.type === 'uraian')
-                    console.log('[VERIFY] DB read-back essays:', verifyEssays.map(e => ({
-                        qId: e.questionId, 
-                        earned: e.earnedPoints, 
-                        type: e.type
-                    })))
-                    console.log('[VERIFY] DB nilai_total:', verifyRecord.nilai_total, 'status:', verifyRecord.status)
-                }
-            }
-
-            // 2. Update student in state (list shows raw points / max points)
-            const updatedStudents = selectedExam.students.map(s =>
-                s.id === updatedStudent.id ? updatedStudent : s
-            )
-            setSelectedExam({ ...selectedExam, students: updatedStudents })
-
-            // 3. Update in examResults
-            setExamResults(prev => prev.map(exam =>
-                exam.id === selectedExam.id
-                    ? { ...exam, students: updatedStudents, corrected: updatedStudents.filter(s => s.totalScore !== null).length }
-                    : exam
-            ))
-
+            const savedScore = await persistCorrection(updatedStudent)
+            applySavedStudents([{ ...updatedStudent, isFullyCorrected: true, hasilStatus: 'graded' }])
             toast.success(`Koreksi ${updatedStudent.studentName || 'mahasiswa'} tersimpan (nilai ${savedScore})`)
             return true
         } catch (error) {
@@ -1240,6 +1224,31 @@ function KoreksiUjianPage() {
             toast.error('Gagal menyimpan nilai: ' + errorMessage(error))
             return false
         }
+    }
+
+    // Koreksi sekelas: save many students one by one. onProgress(done, total)
+    // Returns { saved, failed: [{ student, error }] }
+    const handleSaveClass = async (updatedStudents, onProgress) => {
+        const savedList = []
+        const failed = []
+        for (let i = 0; i < updatedStudents.length; i++) {
+            const st = updatedStudents[i]
+            try {
+                await persistCorrection(st)
+                savedList.push({ ...st, isFullyCorrected: true, hasilStatus: 'graded' })
+            } catch (error) {
+                console.error('[KoreksiSekelas] Save failed', st.resultId, error)
+                failed.push({ student: st, error })
+            }
+            onProgress?.(i + 1, updatedStudents.length)
+        }
+        applySavedStudents(savedList)
+        return { saved: savedList.length, failed }
+    }
+
+    // Rubrik edited from the class correction window
+    const handleRubricSaved = (soalId, text) => {
+        setSoalList(prev => prev.map(s => String(s.id) === String(soalId) ? { ...s, rubrik_penilaian: text || null } : s))
     }
 
     const getDaysRemaining = (deadline) => {
@@ -1492,7 +1501,7 @@ function KoreksiUjianPage() {
                         {/* Back Button */}
                         <button
                             className="btn btn-back mb-4"
-                            onClick={() => setSelectedExam(null)}
+                            onClick={() => { setSelectedExam(null); setClassAiOpen(false) }}
                         >
                             <ArrowLeft size={18} />
                             Kembali ke Daftar Ujian
@@ -1519,6 +1528,12 @@ function KoreksiUjianPage() {
                                         <span>Deadline: {selectedExam.deadline}</span>
                                     </div>
                                 </div>
+                                {selectedExam.students.some(s => s.hasEssay) && (
+                                    <button className="btn btn-primary class-ai-btn" onClick={() => setClassAiOpen(true)}>
+                                        <Sparkles size={16} />
+                                        Koreksi Sekelas dengan AI
+                                    </button>
+                                )}
                             </div>
                         </div>
 
@@ -1597,6 +1612,17 @@ function KoreksiUjianPage() {
                             </div>
                         </div>
                     </>
+                )}
+
+                {selectedExam && (
+                    <KoreksiSekelasModal
+                        isOpen={classAiOpen}
+                        onClose={() => setClassAiOpen(false)}
+                        exam={selectedExam}
+                        questions={soalList}
+                        onSaveAll={handleSaveClass}
+                        onRubricSaved={handleRubricSaved}
+                    />
                 )}
 
                 <CorrectionModal
@@ -1739,6 +1765,13 @@ function KoreksiUjianPage() {
                 .exam-detail-stats {
                     display: flex;
                     gap: var(--space-4);
+                }
+                .class-ai-btn {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 0.4rem;
+                    background: linear-gradient(135deg, #7c3aed, #2563eb) !important;
+                    border: none !important;
                 }
                 .stat-item {
                     display: flex;

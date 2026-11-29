@@ -1,0 +1,35 @@
+// Jalankan: node src/utils/aiScoreParser.test.mjs
+import { parseScoresByNumber as P, parseClassScores as C } from './aiScoreParser.js'
+let fail=0
+const eq=(name,got,want)=>{const g=JSON.stringify(got),w=JSON.stringify(want); if(g!==w){fail++;console.log('FAIL',name,'\n got',g,'\n want',w)} else console.log('ok  ',name)}
+const obj=m=>Object.fromEntries([...m].sort((a,b)=>a[0]-b[0]))
+// per student
+eq('format baku', obj(P('Soal 1: Skor 30/50\nAlasan: bagus\n\nSoal 2: Skor 45/50\nAlasan: x\n\nTotal: 75/100')), {1:30,2:45})
+eq('markdown bold', obj(P('**Soal 1:** Skor **30**/50\n**Alasan:** ...\n**Soal 2:** Skor: **4**/10')), {1:30,2:4})
+eq('heading + skor baris berikut', obj(P('### Soal Essay 1 (maksimum 50 poin)\nAlasan dulu panjang, menyebut 3 dari 5 faktor.\nSkor: 30\n\n### Soal Essay 2 (maksimum 50 poin)\n**Skor: 45/50**')), {1:30,2:45})
+eq('tanpa /maks', obj(P('Soal 1: 7\nSoal 2: 8')), {1:7,2:8})
+eq('tabel vertikal', obj(P('| Soal | Skor | Alasan |\n|---|---|---|\n| 1 | 7/10 | ok |\n| 2 | 5 | kurang |')), {1:7,2:5})
+eq('tabel tanpa header', obj(P('| Soal 1 | 7/10 | ok |\n| Soal 2 | 5/10 | x |')), {1:7,2:5})
+eq('list bernomor', obj(P('1. Skor: 6/8 - bagus\n2. Skor: 3/8 - kurang')), {1:6,2:3})
+eq('single tanpa nomor', obj(P('Skor: 6/8\nAlasan: lumayan', {essayCount:1})), {1:6})
+eq('desimal koma', obj(P('Soal 1: Skor 6,5/8')), {1:6.5})
+eq('inline satu baris', obj(P('Ringkasan: Soal 1: 6, Soal 2: 7, Soal 3: 2')), {1:6,2:7,3:2})
+eq('soal (10 poin): 7', obj(P('Soal 1 (10 poin): 7\nSoal 2 (10 poin): 9')), {1:7,2:9})
+eq('Gemini style', obj(P('Berikut penilaian:\n\n* **Soal 1:**\n    * **Skor:** 8/10\n    * **Alasan:** ...\n* **Soal 2:**\n    * **Skor:** 6/10\n\n**Total: 14/20**')), {1:8,2:6})
+// class
+const exp=new Map([[1,[1,2]],[2,[1,2]],[3,[1,2]]])
+const r1=C('```\nM01 | S1=7 | S2=5 | Total=12\nM02 | S1=10 | S2=8 | Total=18\nM03 | S1=0 | S2=2 | Total=2\n```\nM01: cukup baik.\nM02: lengkap.\nJawaban M02 dan M03 sangat mirip.',{expected:exp})
+eq('kelas baku', [...r1.scores].map(([k,v])=>[k,obj(v)]), [[1,{1:7,2:5}],[2,{1:10,2:8}],[3,{1:0,2:2}]])
+eq('kelas notes', obj(r1.notes), {1:'cukup baik.',2:'lengkap.'})
+const r2=C('| Kode | S1 | S2 | Total |\n|---|---|---|---|\n| M01 | 7 | 5 | 12 |\n| **M02** | 10/10 | 8 | 18 |\n| M03 | 0 | - | 0 |',{expected:exp})
+eq('kelas tabel header', [...r2.scores].map(([k,v])=>[k,obj(v)]), [[1,{1:7,2:5}],[2,{1:10,2:8}],[3,{1:0}]])
+const r3=C('| M01 | 7 | 5 | 12 |\n| M02 | 9 | 8 | 17 |',{expected:exp})
+eq('kelas tabel tanpa header', [...r3.scores].map(([k,v])=>[k,obj(v)]), [[1,{1:7,2:5}],[2,{1:9,2:8}]])
+const r4=C('**M01**\nSoal 1: Skor 7/10\nSoal 2: Skor 5/10\nAlasan: ok\n\n**M02**\n- S1: 9\n- S2: 4\n',{expected:exp})
+eq('kelas blok', [...r4.scores].map(([k,v])=>[k,obj(v)]), [[1,{1:7,2:5}],[2,{1:9,2:4}]])
+const r5=C('M01: 7, 5 (total 12)\nM 02 - S1: 6, S2: 6\nM09 | S1=1 | S2=1',{expected:exp})
+eq('kelas angka saja + unknown', [[...r5.scores].map(([k,v])=>[k,obj(v)]), r5.unknown], [[[1,{1:7,2:5}],[2,{1:6,2:6}]],[9]])
+const r6=C('M001 | S1=3 | S2=4',{expected:exp})
+eq('kode padding beda', [...r6.scores].map(([k,v])=>[k,obj(v)]), [[1,{1:3,2:4}]])
+eq('kelas remarks', r1.remarks, ['Jawaban M02 dan M03 sangat mirip.'])
+process.exit(fail?1:0)

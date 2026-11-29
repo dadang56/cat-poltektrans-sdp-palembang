@@ -39,6 +39,34 @@ const EXAM_TYPES = [
     { value: 'UAS', label: 'UAS' },
     { value: 'ULANG', label: 'Ujian Ulang' }
 ]
+// Starter rubric for an essay worth `points`, split into three criteria
+function rubricTemplate(points) {
+    const max = Math.max(1, Math.round(Number(points) || 10))
+    const a = Math.round(max * 0.4)
+    const b = Math.round(max * 0.4)
+    const c = Math.max(0, max - a - b)
+    return [
+        `- Ketepatan konsep / definisi: ${a} poin`,
+        `- Kelengkapan poin-poin jawaban sesuai pedoman: ${b} poin`,
+        `- Kejelasan penjelasan & contoh penerapan: ${c} poin`
+    ].join('\n')
+}
+
+// Saves with rubrik_penilaian; if the column is not in the database yet
+// (migration not run), saves again without it and tells the dosen.
+async function withoutMissingRubricColumn(data, save) {
+    try {
+        return await save(data)
+    } catch (err) {
+        const msg = String(err?.message || err || '')
+        if (!('rubrik_penilaian' in data) || !/rubrik_penilaian/.test(msg)) throw err
+        const { rubrik_penilaian: _drop, ...rest } = data
+        const saved = await save(rest)
+        toast.warning('Soal tersimpan, tetapi rubrik belum bisa disimpan: kolom rubrik_penilaian belum ada di database. Jalankan supabase/MIGRATION_RUBRIK_PENILAIAN.sql.')
+        return saved
+    }
+}
+
 const examTypeLabel = (v) => EXAM_TYPES.find(t => t.value === (v || '').toUpperCase())?.label || v
 
 // Bank Soal Modal for selecting existing questions
@@ -203,7 +231,8 @@ function QuestionModal({ isOpen, onClose, question, onSave, matkul, kelasList, c
         clusterId: null,
         clusterLabel: '',
         mathKeyboard: false,
-        answerGuide: ''
+        answerGuide: '',
+        rubric: ''
     })
 
     const [formData, setFormData] = useState(question || getDefaultFormData())
@@ -710,6 +739,28 @@ function QuestionModal({ isOpen, onClose, question, onSave, matkul, kelasList, c
                                     />
                                     <p className="form-hint">Tidak ditampilkan di layar ujian mahasiswa.</p>
                                 </div>
+                                <div className="form-group">
+                                    <label className="form-label" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+                                        <span>Rubrik Penilaian <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>(opsional)</span></span>
+                                        {!formData.rubric?.trim() && (
+                                            <button
+                                                type="button"
+                                                className="btn btn-ghost btn-sm"
+                                                onClick={() => setFormData({ ...formData, rubric: rubricTemplate(formData.points) })}
+                                            >
+                                                Pakai contoh rubrik
+                                            </button>
+                                        )}
+                                    </label>
+                                    <textarea
+                                        className="form-input"
+                                        rows={5}
+                                        value={formData.rubric || ''}
+                                        onChange={e => setFormData({ ...formData, rubric: e.target.value })}
+                                        placeholder={'Kriteria dan skornya, satu per baris. Contoh:\n- Menyebut faktor arus & angin: 3 poin\n- Menjelaskan efek squat/bank: 3 poin\n- Langkah pengendalian yang tepat: 4 poin'}
+                                    />
+                                    <p className="form-hint">Parameter penilaian untuk dosen. Ditampilkan saat koreksi dan diikutkan ke prompt AI (per mahasiswa maupun sekelas). Tidak tampil ke mahasiswa.</p>
+                                </div>
                             </>
                         )}
                     </div>
@@ -837,7 +888,8 @@ function BuatSoalPage() {
                     clusterId: s.cluster_id || null,
                     clusterLabel: s.cluster_label || '',
                     mathKeyboard: s.math_keyboard === true,
-                    answerGuide: s.pedoman_jawaban || ''
+                    answerGuide: s.pedoman_jawaban || '',
+                    rubric: s.rubrik_penilaian || ''
                 })))
 
                 setIsInitialized(true)
@@ -1032,6 +1084,12 @@ function BuatSoalPage() {
                 supabaseData.math_keyboard = isEssay && !!questionData.mathKeyboard
                 supabaseData.pedoman_jawaban = isEssay && questionData.answerGuide?.trim() ? questionData.answerGuide.trim() : null
             }
+            // Rubrik (MIGRATION_RUBRIK_PENILAIAN.sql): only sent when there is
+            // something to store or clear, so saving works before the migration
+            const rubricText = isEssay ? (questionData.rubric || '').trim() : ''
+            if (rubricText || (editingQuestion && !editingQuestion._isNewVariant && editingQuestion.rubric)) {
+                supabaseData.rubrik_penilaian = rubricText || null
+            }
 
             // These columns may not exist if migrations haven't been run
             // For UPDATES: always include to allow clearing values
@@ -1063,7 +1121,7 @@ function BuatSoalPage() {
 
             if (editingQuestion && !editingQuestion._isNewVariant) {
                 // Update existing question in Supabase
-                const updated = await soalService.update(editingQuestion.id, supabaseData)
+                const updated = await withoutMissingRubricColumn(supabaseData, d => soalService.update(editingQuestion.id, d))
                 // Update local state
                 const updatedQuestions = questions.map(q =>
                     q.id === editingQuestion.id ? {
@@ -1080,7 +1138,8 @@ function BuatSoalPage() {
                         clusterLabel: questionData.clusterLabel,
                         kelasIds: supabaseData.kelas_ids || [],
                         mathKeyboard: !!supabaseData.math_keyboard,
-                        answerGuide: supabaseData.pedoman_jawaban || ''
+                        answerGuide: supabaseData.pedoman_jawaban || '',
+                        rubric: updated?.rubrik_penilaian || ''
                     } : q
                 )
                 setQuestions(updatedQuestions)
@@ -1088,7 +1147,7 @@ function BuatSoalPage() {
                 toast.success('Soal berhasil diperbarui')
             } else {
                 // Create new question in Supabase
-                const created = await soalService.create(supabaseData)
+                const created = await withoutMissingRubricColumn(supabaseData, d => soalService.create(d))
                 // Map back to local format and add to state
                 const newQuestion = {
                     id: created.id,
@@ -1107,7 +1166,8 @@ function BuatSoalPage() {
                     clusterId: resolvedClusterId,
                     clusterLabel: questionData.clusterLabel || '',
                     mathKeyboard: !!created.math_keyboard,
-                    answerGuide: created.pedoman_jawaban || ''
+                    answerGuide: created.pedoman_jawaban || '',
+                    rubric: created.rubrik_penilaian || ''
                 }
                 setQuestions(prev => [...prev, newQuestion])
                 console.log('[BuatSoal] Question created:', created)
@@ -1349,6 +1409,7 @@ function BuatSoalPage() {
                 }
                 if (orig.math_keyboard) supabaseData.math_keyboard = true
                 if (orig.pedoman_jawaban) supabaseData.pedoman_jawaban = orig.pedoman_jawaban
+                if (orig.rubrik_penilaian) supabaseData.rubrik_penilaian = orig.rubrik_penilaian
 
                 // Optional columns (may not exist if migration not run)
                 const pkgKelas = getPackageKelasIds(selectedPackage)
