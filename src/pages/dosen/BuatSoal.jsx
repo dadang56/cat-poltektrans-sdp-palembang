@@ -23,7 +23,8 @@ import {
     Loader2,
     Upload,
     FileSpreadsheet,
-    ArrowLeft
+    ArrowLeft,
+    Copy
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import '../admin/Dashboard.css'
@@ -812,6 +813,11 @@ function BuatSoalPage() {
     const [editMatkulTarget, setEditMatkulTarget] = useState({ matkulId: '', examType: 'UTS' })
     const [editMatkulSaving, setEditMatkulSaving] = useState(false)
 
+    // Salin paket: copy every question of a package into another course / exam type
+    const [copyPkg, setCopyPkg] = useState(null)
+    const [copyTarget, setCopyTarget] = useState({ matkulId: '', examType: 'UAS' })
+    const [copyProgress, setCopyProgress] = useState(null) // { done, total } while running
+
     // Excel upload progress / result panel
     const [importProgress, setImportProgress] = useState(null)
 
@@ -1355,6 +1361,149 @@ function BuatSoalPage() {
             return
         }
         moveEditMatkulPackage()
+    }
+
+    // ---- Salin Paket (copy a whole package to another course / exam type) ----
+    const openCopyPackage = (pkg, e) => {
+        if (e) e.stopPropagation()
+        // Default target: same course, a different exam type than the source
+        const order = ['UTS', 'UAS', 'ULANG']
+        const nextType = order.find(t => t !== pkg.examType?.toUpperCase()) || 'UAS'
+        setCopyTarget({ matkulId: pkg.matkulId, examType: nextType })
+        setCopyPkg(pkg)
+    }
+
+    // UI question type -> Supabase tipe_soal
+    const toDbTipeSoal = (type) => ({
+        pilihan_ganda: 'pilihan_ganda',
+        pilihan_ganda_kompleks: 'pilihan_ganda_kompleks',
+        essay: 'uraian',
+        uraian: 'uraian',
+        benar_salah: 'benar_salah',
+        mencocokan: 'menjodohkan',
+        menjodohkan: 'menjodohkan'
+    }[type] || 'pilihan_ganda')
+
+    const runCopyPackage = async () => {
+        const pkg = copyPkg
+        const target = { ...copyTarget }
+        const srcQuestions = questions.filter(q =>
+            String(q.matkulId) === String(pkg.matkulId) && q.examType?.toUpperCase() === pkg.examType?.toUpperCase()
+        )
+        if (srcQuestions.length === 0) { setCopyPkg(null); return }
+
+        // Skip questions whose text already exists in the target package (merge case)
+        const existingTargetTexts = new Set(questions
+            .filter(q => String(q.matkulId) === String(target.matkulId) && q.examType?.toUpperCase() === target.examType)
+            .map(q => normalizeSoalText(q.text)))
+        const toCopy = srcQuestions.filter(q => !existingTargetTexts.has(normalizeSoalText(q.text)))
+        const skipped = srcQuestions.length - toCopy.length
+        if (toCopy.length === 0) {
+            setCopyPkg(null)
+            toast.info('Semua soal paket ini sudah ada di paket tujuan — tidak ada yang disalin.')
+            return
+        }
+
+        // Fresh cluster ids so variants stay grouped in the copy without colliding with the source
+        const clusterRemap = new Map()
+        const targetKelasIds = getPackageKelasIds(pkg)
+
+        setCopyProgress({ done: 0, total: toCopy.length })
+        const createdLocal = []
+        const failed = []
+        const BATCH = 8
+        for (let i = 0; i < toCopy.length; i += BATCH) {
+            const chunk = toCopy.slice(i, i + BATCH)
+            await Promise.all(chunk.map(async (q) => {
+                try {
+                    let newClusterId = null
+                    if (q.clusterId) {
+                        if (!clusterRemap.has(q.clusterId)) clusterRemap.set(q.clusterId, crypto.randomUUID())
+                        newClusterId = clusterRemap.get(q.clusterId)
+                    }
+                    const isEssay = q.type === 'essay'
+                    const data = {
+                        pertanyaan: q.text,
+                        tipe_soal: toDbTipeSoal(q.type),
+                        matkul_id: target.matkulId,
+                        tipe_ujian: target.examType,
+                        bobot: q.points || 10,
+                        pilihan: q.options || [],
+                        jawaban_benar: q.correctAnswer,
+                        dosen_id: user?.id,
+                        tahun_akademik: tahunAkademik
+                    }
+                    if (targetKelasIds.length > 0) data.kelas_ids = targetKelasIds
+                    if (q.image) data.gambar = q.image
+                    if (newClusterId) data.cluster_id = newClusterId
+                    if (q.clusterLabel) data.cluster_label = q.clusterLabel
+                    if (isEssay && q.mathKeyboard) data.math_keyboard = true
+                    if (isEssay && q.answerGuide?.trim()) data.pedoman_jawaban = q.answerGuide.trim()
+                    if (isEssay && q.rubric?.trim()) data.rubrik_penilaian = q.rubric.trim()
+
+                    const created = await withoutMissingRubricColumn(data, d => soalService.create(d))
+                    createdLocal.push({
+                        id: created.id,
+                        text: created.pertanyaan,
+                        type: q.type,
+                        matkulId: created.matkul_id,
+                        examType: created.tipe_ujian?.toUpperCase() || target.examType,
+                        points: created.bobot || 10,
+                        options: (created.pilihan || []).map(opt =>
+                            typeof opt === 'string' ? { text: opt, image: null } : { text: opt.text || '', image: opt.image || null }
+                        ),
+                        correctAnswer: created.jawaban_benar,
+                        dosenId: created.dosen_id,
+                        kelasIds: created.kelas_ids || [],
+                        image: created.gambar || q.image || null,
+                        clusterId: newClusterId,
+                        clusterLabel: q.clusterLabel || '',
+                        mathKeyboard: !!created.math_keyboard,
+                        answerGuide: created.pedoman_jawaban || '',
+                        rubric: created.rubrik_penilaian || ''
+                    })
+                } catch (err) {
+                    console.error('[BuatSoal] Copy question failed:', err)
+                    failed.push(q.id)
+                }
+            }))
+            setCopyProgress({ done: Math.min(i + BATCH, toCopy.length), total: toCopy.length })
+        }
+
+        if (createdLocal.length) setQuestions(prev => [...prev, ...createdLocal])
+        setCopyProgress(null)
+        setCopyPkg(null)
+        const tujuan = `${getMatkulName(target.matkulId)} - ${examTypeLabel(target.examType)}`
+        const extra = skipped ? ` (${skipped} dilewati karena sudah ada)` : ''
+        if (failed.length === 0) {
+            toast.success(`${createdLocal.length} soal disalin ke paket ${tujuan}${extra}`)
+        } else {
+            toast.error(`${createdLocal.length} soal disalin, ${failed.length} gagal. Coba salin lagi untuk sisanya.${extra}`, 12000)
+        }
+    }
+
+    const handleCopyPackage = () => {
+        const pkg = copyPkg
+        const target = copyTarget
+        if (!pkg || !target.matkulId || copyProgress) return
+        if (String(target.matkulId) === String(pkg.matkulId) && target.examType === pkg.examType?.toUpperCase()) {
+            toast.warning('Pilih mata kuliah atau jenis ujian yang berbeda dari paket asal.')
+            return
+        }
+        const existing = questions.filter(q =>
+            String(q.matkulId) === String(target.matkulId) && q.examType?.toUpperCase() === target.examType)
+        if (existing.length > 0) {
+            showConfirm({
+                title: 'Paket Tujuan Sudah Ada',
+                message: `Paket ${getMatkulName(target.matkulId)} - ${examTypeLabel(target.examType)} sudah berisi ${existing.length} soal. ` +
+                    `Soal dari paket asal akan ditambahkan ke paket tersebut (soal yang teksnya sudah ada akan dilewati). Lanjutkan?`,
+                confirmText: 'Tetap Salin',
+                confirmVariant: 'success',
+                onConfirm: runCopyPackage
+            })
+            return
+        }
+        runCopyPackage()
     }
 
     const handleImportFromBank = async (importedQuestions) => {
@@ -2012,6 +2161,15 @@ function BuatSoalPage() {
                                                             Edit Kelas
                                                         </button>
                                                         <button
+                                                            className="btn btn-ghost btn-sm"
+                                                            onClick={(e) => openCopyPackage(pkg, e)}
+                                                            title="Salin seluruh soal paket ini ke jenis ujian / mata kuliah lain (UTS, UAS, Ujian Ulang)"
+                                                            style={{ padding: '0.25rem 0.5rem' }}
+                                                        >
+                                                            <Copy size={14} />
+                                                            Salin
+                                                        </button>
+                                                        <button
                                                             className="btn btn-ghost btn-sm text-error"
                                                             onClick={(e) => {
                                                                 e.stopPropagation()
@@ -2492,6 +2650,84 @@ function BuatSoalPage() {
                         </div>
                     </div>
                 )}
+
+                {/* Salin Paket: copy a whole package to another course / exam type */}
+                {copyPkg && (() => {
+                    const srcCount = questions.filter(q =>
+                        String(q.matkulId) === String(copyPkg.matkulId) && q.examType?.toUpperCase() === copyPkg.examType?.toUpperCase()
+                    ).length
+                    const running = !!copyProgress
+                    const sameTarget = String(copyTarget.matkulId) === String(copyPkg.matkulId) && copyTarget.examType === copyPkg.examType?.toUpperCase()
+                    return (
+                        <div className="modal-overlay" onClick={() => !running && setCopyPkg(null)}>
+                            <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: '520px' }}>
+                                <div className="modal-header">
+                                    <h3>Salin Paket Soal</h3>
+                                    <button className="btn btn-icon btn-ghost" onClick={() => setCopyPkg(null)} disabled={running}>
+                                        <X size={20} />
+                                    </button>
+                                </div>
+                                <div className="modal-body">
+                                    <p className="form-hint" style={{ marginTop: 0, marginBottom: '1rem' }}>
+                                        Menyalin <strong>{srcCount} soal</strong> dari paket <strong>{getMatkulName(copyPkg.matkulId)} - {examTypeLabel(copyPkg.examType)}</strong> ke mata kuliah / jenis ujian di bawah. Paket asal tidak berubah; salinan dibuat sebagai soal baru yang bisa diedit terpisah.
+                                    </p>
+                                    <div className="form-group">
+                                        <label className="form-label">Salin ke Mata Kuliah</label>
+                                        <select
+                                            className="form-input"
+                                            value={copyTarget.matkulId}
+                                            onChange={e => setCopyTarget({ ...copyTarget, matkulId: e.target.value })}
+                                            disabled={running}
+                                        >
+                                            {filterMatkulByTerm(matkulList, tahunAkademik, [copyPkg.matkulId]).map(mk => (
+                                                <option key={mk.id} value={mk.id}>
+                                                    {mk.kode ? `${mk.kode} - ` : ''}{mk.nama}{String(mk.id) === String(copyPkg.matkulId) ? ' (sama)' : ''}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    <div className="form-group">
+                                        <label className="form-label">Jenis Ujian Tujuan</label>
+                                        <div style={{ display: 'flex', gap: '0.5rem' }}>
+                                            {EXAM_TYPES.map(t => (
+                                                <button
+                                                    key={t.value}
+                                                    type="button"
+                                                    className={`btn ${copyTarget.examType === t.value ? 'btn-primary' : 'btn-outline'}`}
+                                                    style={{ flex: 1 }}
+                                                    onClick={() => setCopyTarget({ ...copyTarget, examType: t.value })}
+                                                    disabled={running}
+                                                >
+                                                    {t.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    {sameTarget && (
+                                        <p className="form-hint" style={{ color: 'var(--warning-600)' }}>
+                                            Tujuan sama dengan paket asal. Pilih mata kuliah atau jenis ujian yang berbeda.
+                                        </p>
+                                    )}
+                                    {running && (
+                                        <p className="form-hint" style={{ marginBottom: 0 }}>
+                                            Menyalin… {copyProgress.done}/{copyProgress.total} soal
+                                        </p>
+                                    )}
+                                </div>
+                                <div className="modal-footer">
+                                    <button className="btn btn-ghost" onClick={() => setCopyPkg(null)} disabled={running}>Batal</button>
+                                    <button
+                                        className="btn btn-primary"
+                                        onClick={handleCopyPackage}
+                                        disabled={running || sameTarget || !copyTarget.matkulId}
+                                    >
+                                        {running ? <><Loader2 size={16} className="spin" /> Menyalin...</> : <><Copy size={16} /> Salin Paket</>}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )
+                })()}
 
                 {/* Edit Kelas Modal */}
                 {editKelasModal && editKelasPackage && (
