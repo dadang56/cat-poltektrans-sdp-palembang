@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import './LoginSheet.css'
 import { generateAcademicYearOptions } from '../utils/academicYear'
-import { isRealSeb, sebQuitUrl } from '../utils/sebGate'
+import { isRealSeb, sebQuitUrl, sebConfigLink } from '../utils/sebGate'
 
 const TAHUN_AJARAN_OPTIONS = generateAcademicYearOptions()
 
@@ -103,7 +103,7 @@ function Login() {
                 setError(err.code === 'SEB_REQUIRED'
                     ? (/android/i.test(navigator.userAgent)
                         ? 'Browser ini belum dikenali sebagai exam browser kampus. Buka ujian lewat link/QR exam browser dari admin (atau kirim hasil ' + window.location.origin + '/cek-browser ke admin). Untuk uji coba, admin dapat memasukkan password uji coba di bawah.'
-                        : 'Akun mahasiswa hanya bisa login menggunakan Safe Exam Browser (SEB). Untuk uji coba di browser biasa, admin dapat memasukkan password uji coba di bawah.')
+                        : 'Ujian hanya bisa dibuka lewat Safe Exam Browser (SEB). Klik "Buka di Safe Exam Browser" di bawah untuk masuk ke ujian. Untuk uji coba di browser biasa, admin dapat memasukkan password uji coba di bawah.')
                     : err.message)
             } else if (err.message?.includes('Invalid login credentials')) {
                 setError('Username atau password salah.')
@@ -272,22 +272,41 @@ function Login() {
                         </label>
 
                         {sebRequired && (
-                            <label className="login-field">
-                                <span className="login-field-label">Password uji coba (admin)</span>
-                                <span className="login-input">
+                            <div className="login-seb-block">
+                                {/* Primary path for students: open the exam in SEB */}
+                                <a
+                                    href={sebConfigLink()}
+                                    className="login-submit"
+                                    style={{ textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}
+                                >
                                     <ShieldCheck size={18} aria-hidden="true" />
-                                    <input
-                                        type="password"
-                                        id="sebBypass"
-                                        name="sebBypass"
-                                        placeholder="Diisi admin"
-                                        value={sebBypass}
-                                        onChange={e => { setSebBypass(e.target.value); setError('') }}
-                                        autoComplete="off"
-                                        autoFocus
-                                    />
-                                </span>
-                            </label>
+                                    Buka di Safe Exam Browser
+                                </a>
+                                <a
+                                    href="/seb"
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    style={{ display: 'block', textAlign: 'center', fontSize: '0.85rem', marginBottom: '0.9rem', color: 'var(--primary, #2563eb)' }}
+                                >
+                                    Belum ada SEB atau pakai HP? Lihat cara membuka ujian →
+                                </a>
+                                {/* Secondary path: admin test-only bypass */}
+                                <label className="login-field">
+                                    <span className="login-field-label">Password uji coba (admin, opsional)</span>
+                                    <span className="login-input">
+                                        <ShieldCheck size={18} aria-hidden="true" />
+                                        <input
+                                            type="password"
+                                            id="sebBypass"
+                                            name="sebBypass"
+                                            placeholder="Diisi admin untuk uji coba di browser biasa"
+                                            value={sebBypass}
+                                            onChange={e => { setSebBypass(e.target.value); setError('') }}
+                                            autoComplete="off"
+                                        />
+                                    </span>
+                                </label>
+                            </div>
                         )}
 
                         <label className="login-year">
