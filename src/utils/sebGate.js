@@ -56,9 +56,9 @@ export function isSebGateOn(config) {
     return config?.requireSEB === true
 }
 
-export function isSebBrowser() {
+export function isSebBrowser(config) {
     try {
-        return SEBService.isSEBBrowser()
+        return SEBService.isSEBBrowser(config ? (config.examBrowserKeywords || '') : undefined)
     } catch {
         return false
     }
@@ -88,7 +88,7 @@ export function clearBypass() {
 export function isBlockedHere(user, config) {
     return user?.role === 'mahasiswa'
         && isSebGateOn(config)
-        && !isSebBrowser()
+        && !isSebBrowser(config)
         && !hasBypass(user.id)
 }
 

@@ -7,13 +7,38 @@
  * - Debounced visibility handler
  */
 
+// "ceb, my exam app" -> ['ceb', 'my exam app']; ignores keywords under 3 characters
+export function parseKeywords(value) {
+  const list = Array.isArray(value) ? value : String(value || '').split(/[,;\n]/)
+  return list.map(k => String(k).trim().toLowerCase()).filter(k => k.length >= 3)
+}
+
+// Android exam browser apps are built on Android WebView. Some remove the
+// "; wv" marker from the user agent but keep WebView's "Version/4.0" token.
+// Regular browsers that also send "Version/x" are excluded by name.
+const ANDROID_BROWSER_APPS = /samsungbrowser|miuibrowser|xiaomi\/miuibrowser|ucbrowser|ucweb|heytapbrowser|oppobrowser|vivobrowser|quark|opr\/|opera|edga|firefox|fxios|yabrowser|baidubrowser|phoenix|puffin|mint browser|duckduckgo|brave|vivaldi|kiwi|qqbrowser|huaweibrowser|fbav|fban|instagram|line\/|tiktok|musical_ly|bytedance/
+function isLegacyAndroidWebView(ua) {
+  return ua.includes('android') && /version\/\d+\.\d+/.test(ua) && ua.includes('chrome/') && !ANDROID_BROWSER_APPS.test(ua)
+}
+
 // SEB Detection
 export const SEBService = {
   /**
-   * Check if running in Safe Exam Browser
-   * Works for Windows, macOS, and iOS
+   * Extra user-agent keywords for Android exam browser apps, set by admin in
+   * Pengaturan (examBrowserKeywords). SettingsContext keeps this in sync.
    */
-  isSEBBrowser() {
+  _extraKeywords: [],
+
+  setExtraKeywords(value) {
+    this._extraKeywords = parseKeywords(value)
+  },
+
+  /**
+   * Check if running in Safe Exam Browser or an Android exam browser app
+   * Works for Windows, macOS, iOS and Android exam browsers
+   * @param {string|string[]} [extraKeywords] admin keywords; defaults to the synced list
+   */
+  isSEBBrowser(extraKeywords) {
     const userAgent = navigator.userAgent.toLowerCase()
     const isSEB = userAgent.includes('seb') ||
       userAgent.includes('safeexambrowser')
@@ -30,9 +55,13 @@ export const SEBService = {
       userAgent.includes('examlock')
 
     const isAndroidWebView = (userAgent.includes('wv') && userAgent.includes('android')) ||
-      (window.navigator.standalone === true)
+      (window.navigator.standalone === true) ||
+      isLegacyAndroidWebView(userAgent)
 
-    return isSEB || hasSEBAPI || isExamBrowser || isAndroidWebView
+    const keywords = extraKeywords !== undefined ? parseKeywords(extraKeywords) : this._extraKeywords
+    const matchesAdminKeyword = keywords.some(k => userAgent.includes(k))
+
+    return isSEB || hasSEBAPI || isExamBrowser || isAndroidWebView || matchesAdminKeyword
   },
 
   /**

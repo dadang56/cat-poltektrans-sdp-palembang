@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="id">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Cek Browser Ujian · Si-PANDU</title>
+    <link rel="icon" type="image/png" href="/logo.png">
+    <!--
+        Diagnostic page (served at /cek-browser, see vercel.json). Open it
+        inside an Android exam browser app to see its user agent and whether
+        CAT recognises it. Plain ES5, no app code, so it works in old WebViews
+        and when browser storage is turned off.
+        Keep the keyword lists in step with src/services/SEBService.js.
+    -->
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; padding: 16px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; color: #0f172a; background: #f1f5f9; }
+        .card { max-width: 520px; margin: 0 auto; background: #fff; border-radius: 16px; padding: 20px 18px; box-shadow: 0 10px 30px -15px rgba(20, 40, 90, 0.35); }
+        .logo { display: block; width: 60px; height: 60px; margin: 0 auto 6px; object-fit: contain; }
+        h1 { margin: 0 0 4px; font-size: 1.25rem; text-align: center; }
+        .sub { margin: 0 0 16px; text-align: center; color: #64748b; font-size: 0.85rem; }
+        .verdict { padding: 12px 14px; border-radius: 12px; font-weight: 600; margin-bottom: 14px; line-height: 1.45; }
+        .ok { background: #dcfce7; color: #166534; }
+        .bad { background: #fee2e2; color: #991b1b; }
+        .warn { background: #fef9c3; color: #854d0e; }
+        table { width: 100%; border-collapse: collapse; font-size: 0.88rem; margin-bottom: 14px; }
+        td { padding: 7px 4px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+        td:first-child { color: #64748b; width: 42%; }
+        .ua { word-break: break-all; font-family: ui-monospace, monospace; font-size: 0.8rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px; margin: 4px 0 14px; }
+        .kw { display: inline-block; margin: 2px 4px 2px 0; padding: 3px 9px; border-radius: 999px; background: #e0e7ff; color: #3730a3; font-family: ui-monospace, monospace; font-size: 0.8rem; }
+        .btn { display: block; width: 100%; padding: 12px; border: 0; border-radius: 12px; background: #1e3a5f; color: #fff; font-size: 0.95rem; font-weight: 600; margin-top: 8px; text-decoration: none; text-align: center; }
+        .btn.alt { background: #e2e8f0; color: #0f172a; }
+        .note { color: #64748b; font-size: 0.8rem; line-height: 1.5; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <img class="logo" src="/logo.png" alt="">
+        <h1>Cek Browser Ujian</h1>
+        <p class="sub">Si-PANDU · CAT Poltektrans SDP Palembang</p>
+
+        <div id="verdict" class="verdict warn">Memeriksa...</div>
+
+        <table>
+            <tr><td>Perangkat</td><td id="r-os">-</td></tr>
+            <tr><td>Dikenali sebagai exam browser</td><td id="r-exam">-</td></tr>
+            <tr><td>Penyimpanan (localStorage)</td><td id="r-ls">-</td></tr>
+            <tr><td>Penyimpanan sesi (sessionStorage)</td><td id="r-ss">-</td></tr>
+            <tr><td>Cookie</td><td id="r-ck">-</td></tr>
+            <tr><td>Versi Chrome / WebView</td><td id="r-chrome">-</td></tr>
+        </table>
+
+        <div class="note">User agent:</div>
+        <div class="ua" id="ua"></div>
+
+        <div id="kw-box" style="display:none">
+            <div class="note">Kata unik yang bisa diisi admin di <strong>Pengaturan &rsaquo; Exam Browser Android</strong>:</div>
+            <div id="kw" style="margin:6px 0 14px"></div>
+        </div>
+
+        <button id="copy" class="btn" type="button">Salin Hasil Cek</button>
+        <a class="btn alt" href="/login">Lanjut ke Halaman Login</a>
+        <p class="note">Kirim hasil cek ini ke admin jika login ditolak di exam browser.</p>
+    </div>
+
+    <script>
+        (function () {
+            var uaRaw = navigator.userAgent || ''
+            var ua = uaRaw.toLowerCase()
+
+            // Same lists as SEBService.isSEBBrowser
+            var BUILT_IN = ['seb', 'safeexambrowser', 'exambrowser', 'fully kiosk', 'exambro', 'cbt browser', 'cbtbrowser', 'exam browser', 'kiosk', 'examlock']
+            var BROWSER_APPS = /samsungbrowser|miuibrowser|xiaomi\/miuibrowser|ucbrowser|ucweb|heytapbrowser|oppobrowser|vivobrowser|quark|opr\/|opera|edga|firefox|fxios|yabrowser|baidubrowser|phoenix|puffin|mint browser|duckduckgo|brave|vivaldi|kiwi|qqbrowser|huaweibrowser|fbav|fban|instagram|line\/|tiktok|musical_ly|bytedance/
+
+            var isAndroid = ua.indexOf('android') !== -1
+            var isIOS = /iphone|ipad|ipod/.test(ua) || (/macintosh/.test(ua) && navigator.maxTouchPoints > 1)
+            var matched = ''
+            for (var i = 0; i < BUILT_IN.length; i++) {
+                if (ua.indexOf(BUILT_IN[i]) !== -1) { matched = BUILT_IN[i]; break }
+            }
+            var hasSebApi = typeof window.SafeExamBrowser !== 'undefined'
+            var wv = isAndroid && ua.indexOf('wv') !== -1
+            var legacyWv = isAndroid && /version\/\d+\.\d+/.test(ua) && ua.indexOf('chrome/') !== -1 && !BROWSER_APPS.test(ua)
+            var recognised = !!matched || hasSebApi || wv || legacyWv
+
+            function storageOk(name) {
+                try {
+                    var st = window[name]
+                    if (!st) return false
+                    st.setItem('__cek', '1'); st.removeItem('__cek')
+                    return true
+                } catch (e) { return false }
+            }
+            var ls = storageOk('localStorage')
+            var ss = storageOk('sessionStorage')
+            var ck = false
+            try { document.cookie = '__cek=1; path=/'; ck = document.cookie.indexOf('__cek=1') !== -1; document.cookie = '__cek=; max-age=0; path=/' } catch (e) { ck = false }
+            var chromeMatch = uaRaw.match(/Chrome\/(\d+)/)
+            var chromeVer = chromeMatch ? parseInt(chromeMatch[1], 10) : 0
+
+            // Tokens that are not part of a standard Android/Chrome user agent
+            var STANDARD = /^(mozilla|applewebkit|khtml|like|gecko|chrome|mobile|safari|version|linux|android|wv|u|build|en-us|id-id|in-id|x11|windows|nt|win64|x64|macintosh|intel|mac|os|x|cpu|iphone|ipad|ipod|crios|edg)$/
+            var tokens = uaRaw.replace(/\([^)]*\)/g, ' ').split(/\s+/)
+            var extra = []
+            for (var j = 0; j < tokens.length; j++) {
+                var name = tokens[j].split('/')[0].replace(/[^A-Za-z0-9_.-]/g, '')
+                if (name.length >= 3 && !STANDARD.test(name.toLowerCase()) && extra.indexOf(name) === -1) extra.push(name)
+            }
+
+            function yes(b, t, f) { return b ? '✅ ' + t : '❌ ' + f }
+            document.getElementById('ua').textContent = uaRaw
+            document.getElementById('r-os').textContent = isAndroid ? 'Android' : (isIOS ? 'iPhone / iPad' : 'Komputer / lainnya')
+            document.getElementById('r-exam').textContent = recognised
+                ? '✅ Ya' + (matched ? ' (kata "' + matched + '")' : (hasSebApi ? ' (SEB)' : ' (Android WebView)'))
+                : '❌ Tidak (kecuali kata kunci admin cocok)'
+            document.getElementById('r-ls').textContent = yes(ls, 'Aktif', 'Mati — CAT memakai penyimpanan sementara')
+            document.getElementById('r-ss').textContent = yes(ss, 'Aktif', 'Mati')
+            document.getElementById('r-ck').textContent = yes(ck, 'Aktif', 'Mati')
+            document.getElementById('r-chrome').textContent = chromeVer ? (chromeVer + (chromeVer < 70 ? ' ⚠️ terlalu lama, perbarui Android System WebView' : '')) : '-'
+
+            if (extra.length) {
+                var box = document.getElementById('kw')
+                for (var k = 0; k < extra.length; k++) {
+                    var s = document.createElement('span'); s.className = 'kw'; s.textContent = extra[k].toLowerCase(); box.appendChild(s)
+                }
+                document.getElementById('kw-box').style.display = 'block'
+            }
+
+            var v = document.getElementById('verdict')
+            if (chromeVer && chromeVer < 70) {
+                v.className = 'verdict bad'
+                v.textContent = 'WebView di HP ini terlalu lama (Chrome ' + chromeVer + '). Perbarui "Android System WebView" dan "Chrome" di Play Store, lalu coba lagi.'
+            } else if (recognised) {
+                v.className = 'verdict ok'
+                v.textContent = 'Browser ini dikenali sebagai exam browser. Mahasiswa bisa login saat "Wajib SEB" aktif.'
+            } else if (isAndroid) {
+                v.className = 'verdict warn'
+                v.textContent = extra.length
+                    ? 'Belum dikenali otomatis. Admin: isi salah satu kata unik di bawah pada Pengaturan › Exam Browser Android, lalu Simpan.'
+                    : 'Belum dikenali dan tidak ada kata unik di user agent. Aktifkan "custom user agent" di aplikasi exam browser (isi mis. "sipandu-exam"), lalu isi kata yang sama di Pengaturan › Exam Browser Android.'
+            } else {
+                v.className = 'verdict bad'
+                v.textContent = 'Ini bukan exam browser Android. Di iPhone/iPad/laptop gunakan Safe Exam Browser.'
+            }
+
+            var report = [
+                'Cek Browser Si-PANDU',
+                'Perangkat: ' + document.getElementById('r-os').textContent,
+                'Exam browser: ' + document.getElementById('r-exam').textContent,
+                'localStorage: ' + (ls ? 'aktif' : 'mati'),
+                'sessionStorage: ' + (ss ? 'aktif' : 'mati'),
+                'Cookie: ' + (ck ? 'aktif' : 'mati'),
+                'User agent: ' + uaRaw
+            ].join('\n')
+            var btn = document.getElementById('copy')
+            btn.addEventListener('click', function () {
+                var done = function () { btn.textContent = 'Hasil disalin ✓' }
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(report).then(done, function () { window.prompt('Salin hasil ini:', report) })
+                } else {
+                    window.prompt('Salin hasil ini:', report)
+                }
+            })
+        })()
+    </script>
+</body>
+</html>

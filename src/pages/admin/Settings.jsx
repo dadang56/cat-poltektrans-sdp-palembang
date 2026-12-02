@@ -415,6 +415,19 @@ function SettingsPage() {
                                 </p>
                             </div>
                             <div className="form-group">
+                                <label className="form-label">Exam Browser Android (kata kunci user agent)</label>
+                                <input
+                                    type="text"
+                                    className="form-input"
+                                    placeholder="Contoh: ceb, nama-aplikasi"
+                                    value={localSettings.examBrowserKeywords || ''}
+                                    onChange={(e) => handleInputChange('examBrowserKeywords', e.target.value)}
+                                />
+                                <p className="form-hint">
+                                    <span>Untuk aplikasi exam browser Android yang belum dikenali (mis. CEB). Buka <code>{window.location.origin}/cek-browser</code> di dalam aplikasi itu, lalu salin kata unik dari baris "User agent" ke sini (pisahkan dengan koma, min. 3 huruf). Jangan isi kata umum seperti "chrome" atau "android" — browser biasa ikut lolos. Klik "Simpan Pengaturan" setelah mengubah.</span>
+                                </p>
+                            </div>
+                            <div className="form-group">
                                 <label className="form-label">Password Uji Coba (Browser Biasa)</label>
                                 <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                                     <input

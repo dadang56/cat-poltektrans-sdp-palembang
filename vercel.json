@@ -5,6 +5,10 @@
             "destination": "/buka-seb.html"
         },
         {
+            "source": "/cek-browser",
+            "destination": "/cek-browser.html"
+        },
+        {
             "source": "/sipandu.seb",
             "destination": "/api/seb-config"
         },

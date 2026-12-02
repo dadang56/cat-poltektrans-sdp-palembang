@@ -101,7 +101,9 @@ function Login() {
             if (err.code === 'SEB_REQUIRED' || err.code === 'SEB_BYPASS_WRONG' || err.code === 'SEB_BYPASS_NOT_SET') {
                 setSebRequired(true)
                 setError(err.code === 'SEB_REQUIRED'
-                    ? 'Akun mahasiswa hanya bisa login menggunakan Safe Exam Browser (SEB). Untuk uji coba di browser biasa, admin dapat memasukkan password uji coba di bawah.'
+                    ? (/android/i.test(navigator.userAgent)
+                        ? 'Browser ini belum dikenali sebagai exam browser kampus. Jika Anda sudah memakai exam browser, buka ' + window.location.origin + '/cek-browser di aplikasi itu dan kirim hasilnya ke admin. Untuk uji coba, admin dapat memasukkan password uji coba di bawah.'
+                        : 'Akun mahasiswa hanya bisa login menggunakan Safe Exam Browser (SEB). Untuk uji coba di browser biasa, admin dapat memasukkan password uji coba di bawah.')
                     : err.message)
             } else if (err.message?.includes('Invalid login credentials')) {
                 setError('Username atau password salah.')
