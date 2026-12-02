@@ -23,19 +23,21 @@ const isMultiDeviceRole = (role) => MULTI_DEVICE_ROLES.includes(role)
  * Reads the setting straight from the database (not the cached context).
  */
 async function enforceSebGate(user, options = {}) {
-    if (user?.role !== 'mahasiswa' || isSebBrowser()) return
+    if (user?.role !== 'mahasiswa') return
     const { data } = await supabase
         .from('app_settings')
         .select('value')
         .eq('key', 'app_config')
         .maybeSingle()
     const config = data?.value || {}
-    if (!isSebGateOn(config)) return
+    if (!isSebGateOn(config) || isSebBrowser(config)) return
 
     const bypass = (options.sebBypassPassword || '').trim()
     if (!bypass) {
         throw new SebRequiredError('SEB_REQUIRED',
-            'Akun mahasiswa hanya bisa login menggunakan Safe Exam Browser (SEB).')
+            /android/i.test(navigator.userAgent)
+                ? 'Akun mahasiswa hanya bisa login menggunakan exam browser kampus. Jika Anda sudah memakai exam browser, laporkan ke admin dan buka halaman /cek-browser di aplikasi tersebut.'
+                : 'Akun mahasiswa hanya bisa login menggunakan Safe Exam Browser (SEB).')
     }
     if (!config.sebBypassHash) {
         throw new SebRequiredError('SEB_BYPASS_NOT_SET',

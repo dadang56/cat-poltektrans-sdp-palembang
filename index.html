@@ -20,6 +20,37 @@
 
 <body>
   <div id="root"><div style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#f8fafc;font-family:system-ui,sans-serif;color:#475569"><div style="width:42px;height:42px;border:4px solid #e2e8f0;border-top-color:#1e3a5f;border-radius:50%;animation:boot-spin .8s linear infinite"></div><div style="font-size:14px">Memuat...</div><style>@keyframes boot-spin{to{transform:rotate(360deg)}}</style></div></div>
+  <script>
+    // Some Android exam browser apps turn off browser storage (localStorage /
+    // sessionStorage are null or throw). The app and its login need them, so
+    // fall back to in-memory storage for this page. Runs before the app code.
+    (function () {
+      function memoryStorage() {
+        var data = {}
+        return {
+          getItem: function (k) { return Object.prototype.hasOwnProperty.call(data, k) ? data[k] : null },
+          setItem: function (k, v) { data[k] = String(v) },
+          removeItem: function (k) { delete data[k] },
+          clear: function () { data = {} },
+          key: function (i) { return Object.keys(data)[i] || null },
+          get length() { return Object.keys(data).length }
+        }
+      }
+      ['localStorage', 'sessionStorage'].forEach(function (name) {
+        var ok = false
+        try {
+          var st = window[name]
+          if (st) { st.setItem('__cat_probe', '1'); st.removeItem('__cat_probe'); ok = true }
+        } catch (e) { ok = false }
+        if (!ok) {
+          try {
+            Object.defineProperty(window, name, { value: memoryStorage(), configurable: true })
+            window.__catMemoryStorage = true
+          } catch (e) { /* cannot replace: nothing more to do */ }
+        }
+      })
+    })()
+  </script>
   <script type="module" src="/src/main.jsx"></script>
 </body>
 

@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect } from 'react'
 import { appSettingsService, isSupabaseConfigured } from '../services/supabaseService'
 import { getCurrentAcademicYear } from '../utils/academicYear'
+import { SEBService } from '../services/SEBService'
 
 // Default settings
 const DEFAULT_SETTINGS = {
@@ -76,6 +77,11 @@ export function SettingsProvider({ children }) {
 
         loadSettings()
     }, [])
+
+    // Keep the admin's Android exam browser keywords available to SEB checks
+    useEffect(() => {
+        SEBService.setExtraKeywords(settings?.examBrowserKeywords || '')
+    }, [settings?.examBrowserKeywords])
 
     // Apply CSS custom properties when settings change
     useEffect(() => {
