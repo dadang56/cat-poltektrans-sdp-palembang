@@ -217,6 +217,33 @@ function AdminProdiDashboard() {
                     return tipe === 'UTS' || tipe === 'UAS'
                 })
 
+                // Effective final-grade components per (matkul, student), mirroring
+                // the dosen Nilai Akhir page: a graded exam's nilai_total stands in
+                // for the UTS/UAS component when the nilai_uts/nilai_uas column has
+                // not been written yet. Computed across ALL of a student's exam rows
+                // in the course (UTS row carries NUTS, UAS row carries UAS).
+                const jadwalById = new Map(jadwalList.map(j => [String(j.id), j]))
+                const effByKey = new Map() // `${matkulId}|${studentId}` -> {nt,nuts,np,uas}
+                for (const h of hasilList) {
+                    const jj = jadwalById.get(String(h.jadwal_id))
+                    if (!jj) continue
+                    const mkId = String(getJadwalMatkul(jj))
+                    const sid = String(h.mahasiswa_id || h.mahasiswa?.id || '')
+                    if (!sid) continue
+                    const key = `${mkId}|${sid}`
+                    let e = effByKey.get(key)
+                    if (!e) { e = { nt: null, nuts: null, np: null, uas: null }; effByKey.set(key, e) }
+                    const t = (jj.tipe || jj.tipe_ujian || '').toUpperCase()
+                    const score = h.nilai_total != null ? Number(h.nilai_total) : null
+                    if (t === 'UTS' && score != null && e.nuts == null) e.nuts = score
+                    if (t === 'UAS' && score != null && e.uas == null) e.uas = score
+                    // Manual component values (from Nilai Akhir save) always win
+                    if (h.nilai_uts != null) e.nuts = Number(h.nilai_uts)
+                    if (h.nilai_uas != null) e.uas = Number(h.nilai_uas)
+                    if (h.nilai_tugas != null) e.nt = Number(h.nilai_tugas)
+                    if (h.nilai_praktek != null) e.np = Number(h.nilai_praktek)
+                }
+
                 const progressList = utsUasJadwal.map(j => {
                     const mk = matkulList.find(m => String(m.id) === String(getJadwalMatkul(j)))
                     const dosenId = j.dosen_id || j.dosen?.id
@@ -237,12 +264,19 @@ function AdminProdiDashboard() {
                     // Count graded submissions (status is graded)
                     const gradedCount = resultsForJadwal.filter(r => r.status === 'graded').length
 
-                    // Count complete final grades
+                    // Count students whose EFFECTIVE final grade is complete
+                    // (same logic as the dosen Nilai Akhir page, so the dashboard
+                    // matches what the dosen sees). A graded exam counts as its
+                    // UTS/UAS component even if the raw column is still null.
+                    const mkIdForJ = String(getJadwalMatkul(j))
                     const completeCount = resultsForJadwal.filter(r => {
-                        const hasNt = r.nilai_tugas !== null && r.nilai_tugas !== undefined
-                        const hasNuts = r.nilai_uts !== null && r.nilai_uts !== undefined
-                        const hasNuas = r.nilai_uas !== null && r.nilai_uas !== undefined
-                        const hasNp = !hasPraktek || (r.nilai_praktek !== null && r.nilai_praktek !== undefined)
+                        const sid = String(r.mahasiswa_id || r.mahasiswa?.id || '')
+                        const e = effByKey.get(`${mkIdForJ}|${sid}`)
+                        if (!e) return false
+                        const hasNt = e.nt !== null && e.nt !== undefined
+                        const hasNuts = e.nuts !== null && e.nuts !== undefined
+                        const hasNuas = e.uas !== null && e.uas !== undefined
+                        const hasNp = !hasPraktek || (e.np !== null && e.np !== undefined)
                         return hasNt && hasNuts && hasNuas && hasNp
                     }).length
 
