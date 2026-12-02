@@ -81,7 +81,8 @@ export function SettingsProvider({ children }) {
     // Keep the admin's Android exam browser keywords available to SEB checks
     useEffect(() => {
         SEBService.setExtraKeywords(settings?.examBrowserKeywords || '')
-    }, [settings?.examBrowserKeywords])
+        SEBService.setExamBrowserCodeHash(settings?.examBrowserCodeHash || '')
+    }, [settings?.examBrowserKeywords, settings?.examBrowserCodeHash])
 
     // Apply CSS custom properties when settings change
     useEffect(() => {

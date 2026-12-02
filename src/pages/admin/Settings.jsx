@@ -16,6 +16,8 @@ import {
 } from 'lucide-react'
 import { toast, errorMessage } from '../../components/Toast'
 import { hashBypassPassword, hashSebQuitPassword } from '../../utils/sebGate'
+import { hashExamBrowserCode } from '../../services/SEBService'
+import QRCode from 'qrcode'
 import { shrinkImageFile } from '../../utils/shrinkImage'
 import { useConfirm } from '../../components/ConfirmDialog'
 
@@ -27,6 +29,38 @@ function SettingsPage() {
     const [bypassSaving, setBypassSaving] = useState(false)
     const [quitInput, setQuitInput] = useState('')
     const [quitSaving, setQuitSaving] = useState(false)
+    const [ebCodeInput, setEbCodeInput] = useState('')
+    const [ebSaving, setEbSaving] = useState(false)
+    const [ebLink, setEbLink] = useState(null) // { url, qr } shown once after saving
+
+    // Link code for Android exam browsers whose user agent looks like Chrome
+    // (e.g. CEB): only the hash is stored, the link is shown right after saving
+    const saveExamBrowserCode = async (clear = false) => {
+        const code = ebCodeInput.trim()
+        if (!clear && !/^[A-Za-z0-9_-]{6,40}$/.test(code)) {
+            toast.warning('Kode exam browser 6–40 karakter: huruf, angka, - atau _ (tanpa spasi).')
+            return
+        }
+        setEbSaving(true)
+        try {
+            const hash = clear ? null : await hashExamBrowserCode(code)
+            await updateSettings({ examBrowserCodeHash: hash })
+            setLocalSettings(prev => ({ ...prev, examBrowserCodeHash: hash }))
+            setEbCodeInput('')
+            if (clear) {
+                setEbLink(null)
+            } else {
+                const url = `${window.location.origin}/login?eb=${encodeURIComponent(code)}`
+                const qr = await QRCode.toDataURL(url, { width: 260, margin: 1 }).catch(() => null)
+                setEbLink({ url, qr })
+            }
+            toast.success(clear ? 'Kode exam browser dihapus' : 'Kode exam browser disimpan. Pasang link di bawah ke aplikasi exam browser.')
+        } catch (err) {
+            toast.error('Gagal menyimpan kode exam browser: ' + errorMessage(err))
+        } finally {
+            setEbSaving(false)
+        }
+    }
 
     // SEB quit password: only its SHA-256 hash is stored; the /sipandu.seb
     // config file uses it to lock iPhones/iPads during the exam
@@ -425,6 +459,41 @@ function SettingsPage() {
                                 />
                                 <p className="form-hint">
                                     <span>Untuk aplikasi exam browser Android yang belum dikenali (mis. CEB). Buka <code>{window.location.origin}/cek-browser</code> di dalam aplikasi itu, lalu salin kata unik dari baris "User agent" ke sini (pisahkan dengan koma, min. 3 huruf). Jangan isi kata umum seperti "chrome" atau "android" — browser biasa ikut lolos. Klik "Simpan Pengaturan" setelah mengubah.</span>
+                                </p>
+                            </div>
+                            <div className="form-group">
+                                <label className="form-label">Link Exam Browser Android (untuk CEB, dll.)</label>
+                                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                                    <input
+                                        type="text"
+                                        className="form-input"
+                                        style={{ flex: '1 1 220px' }}
+                                        placeholder={localSettings.examBrowserCodeHash ? 'Ketik kode baru untuk mengganti' : 'Buat kode, mis. UAS-Ganjil-2026'}
+                                        value={ebCodeInput}
+                                        onChange={e => setEbCodeInput(e.target.value)}
+                                        autoComplete="off"
+                                    />
+                                    <button type="button" className="btn btn-primary" onClick={() => saveExamBrowserCode(false)} disabled={ebSaving || !ebCodeInput.trim()}>
+                                        {ebSaving ? 'Menyimpan...' : 'Simpan Kode'}
+                                    </button>
+                                    {localSettings.examBrowserCodeHash && (
+                                        <button type="button" className="btn btn-outline" onClick={() => saveExamBrowserCode(true)} disabled={ebSaving}>
+                                            Hapus
+                                        </button>
+                                    )}
+                                </div>
+                                {ebLink && (
+                                    <div style={{ marginTop: '0.75rem', padding: '0.75rem', border: '1px solid var(--border-color, #e2e8f0)', borderRadius: '10px', textAlign: 'center' }}>
+                                        <div style={{ fontSize: '0.85rem', marginBottom: '0.5rem' }}>Pasang link ini sebagai alamat ujian di aplikasi exam browser (ketik atau scan QR). <strong>Catat sekarang</strong> — link tidak ditampilkan lagi setelah halaman ditutup.</div>
+                                        {ebLink.qr && <img src={ebLink.qr} alt="QR link exam browser" style={{ width: 200, height: 200, margin: '0 auto', display: 'block' }} />}
+                                        <code style={{ display: 'block', wordBreak: 'break-all', margin: '0.5rem 0' }}>{ebLink.url}</code>
+                                        <button type="button" className="btn btn-outline btn-sm" onClick={() => navigator.clipboard?.writeText(ebLink.url).then(() => toast.success('Link disalin'), () => toast.error('Gagal menyalin'))}>
+                                            Salin Link
+                                        </button>
+                                    </div>
+                                )}
+                                <p className="form-hint">
+                                    <span>Status: <strong>{localSettings.examBrowserCodeHash ? 'sudah diatur' : 'belum diatur'}</strong>. Untuk exam browser yang user agent-nya sama dengan Chrome (seperti CEB). Mahasiswa yang membuka CAT lewat link ini dikenali sebagai exam browser. Jangan bagikan link ke mahasiswa lewat WhatsApp — pasang langsung di aplikasi (QR/URL ujian), karena link yang dibuka di Chrome juga akan lolos. Ganti kode tiap periode ujian.</span>
                                 </p>
                             </div>
                             <div className="form-group">

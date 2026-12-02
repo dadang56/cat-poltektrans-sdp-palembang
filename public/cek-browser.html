@@ -44,6 +44,7 @@
         <table>
             <tr><td>Perangkat</td><td id="r-os">-</td></tr>
             <tr><td>Dikenali sebagai exam browser</td><td id="r-exam">-</td></tr>
+            <tr><td>Dibuka lewat link exam browser</td><td id="r-code">-</td></tr>
             <tr><td>Penyimpanan (localStorage)</td><td id="r-ls">-</td></tr>
             <tr><td>Penyimpanan sesi (sessionStorage)</td><td id="r-ss">-</td></tr>
             <tr><td>Cookie</td><td id="r-ck">-</td></tr>
@@ -91,6 +92,8 @@
                     return true
                 } catch (e) { return false }
             }
+            var viaCode = false
+            try { viaCode = !!window.sessionStorage.getItem('cat_eb_code_hash') } catch (e) { viaCode = false }
             var ls = storageOk('localStorage')
             var ss = storageOk('sessionStorage')
             var ck = false
@@ -113,6 +116,7 @@
             document.getElementById('r-exam').textContent = recognised
                 ? '✅ Ya' + (matched ? ' (kata "' + matched + '")' : (hasSebApi ? ' (SEB)' : ' (Android WebView)'))
                 : '❌ Tidak (kecuali kata kunci admin cocok)'
+            document.getElementById('r-code').textContent = viaCode ? '✅ Ya (dicek saat login)' : '— Tidak'
             document.getElementById('r-ls').textContent = yes(ls, 'Aktif', 'Mati — CAT memakai penyimpanan sementara')
             document.getElementById('r-ss').textContent = yes(ss, 'Aktif', 'Mati')
             document.getElementById('r-ck').textContent = yes(ck, 'Aktif', 'Mati')
@@ -137,7 +141,9 @@
                 v.className = 'verdict warn'
                 v.textContent = extra.length
                     ? 'Belum dikenali otomatis. Admin: isi salah satu kata unik di bawah pada Pengaturan › Exam Browser Android, lalu Simpan.'
-                    : 'Belum dikenali dan tidak ada kata unik di user agent. Aktifkan "custom user agent" di aplikasi exam browser (isi mis. "sipandu-exam"), lalu isi kata yang sama di Pengaturan › Exam Browser Android.'
+                    : (viaCode
+                        ? 'User agent sama dengan Chrome, tapi tab ini dibuka lewat link exam browser. Login akan diterima jika kodenya benar.'
+                        : 'User agent sama dengan Chrome. Admin: buat link di Pengaturan › Link Exam Browser Android, lalu pasang link/QR itu di aplikasi exam browser.')
             } else {
                 v.className = 'verdict bad'
                 v.textContent = 'Ini bukan exam browser Android. Di iPhone/iPad/laptop gunakan Safe Exam Browser.'
@@ -147,6 +153,7 @@
                 'Cek Browser Si-PANDU',
                 'Perangkat: ' + document.getElementById('r-os').textContent,
                 'Exam browser: ' + document.getElementById('r-exam').textContent,
+                'Link exam browser: ' + (viaCode ? 'ya' : 'tidak'),
                 'localStorage: ' + (ls ? 'aktif' : 'mati'),
                 'sessionStorage: ' + (ss ? 'aktif' : 'mati'),
                 'Cookie: ' + (ck ? 'aktif' : 'mati'),
