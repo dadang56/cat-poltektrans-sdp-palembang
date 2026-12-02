@@ -21,6 +21,49 @@ function isLegacyAndroidWebView(ua) {
   return ua.includes('android') && /version\/\d+\.\d+/.test(ua) && ua.includes('chrome/') && !ANDROID_BROWSER_APPS.test(ua)
 }
 
+// Exam browser link code: CEB-like apps whose user agent is identical to
+// Chrome open /login?eb=<code>. The SHA-256 of the code is kept for this tab
+// (sessionStorage) and compared with examBrowserCodeHash from Pengaturan.
+const EB_HASH_KEY = 'cat_eb_code_hash'
+const EB_HASH_PREFIX = 'sipandu-exam-browser:'
+
+export async function hashExamBrowserCode(code) {
+  const bytes = new TextEncoder().encode(EB_HASH_PREFIX + String(code).trim())
+  const digest = await crypto.subtle.digest('SHA-256', bytes)
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('')
+}
+
+function storedExamBrowserHash() {
+  try { return sessionStorage.getItem(EB_HASH_KEY) || '' } catch { return '' }
+}
+
+let codePending = Promise.resolve()
+let codeIsPending = false
+
+// Call once at start-up: reads ?eb= from the address, stores its hash for
+// this tab and removes the code from the address bar
+export function captureExamBrowserCode() {
+  let code = ''
+  try {
+    const url = new URL(window.location.href)
+    code = (url.searchParams.get('eb') || '').trim()
+    if (code) {
+      url.searchParams.delete('eb')
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+    }
+  } catch { /* ignore */ }
+  if (!code) return codePending
+  codeIsPending = true
+  codePending = hashExamBrowserCode(code)
+    .then(hash => { try { sessionStorage.setItem(EB_HASH_KEY, hash) } catch { /* ignore */ } })
+    .catch(() => { /* crypto unavailable */ })
+    .finally(() => { codeIsPending = false })
+  return codePending
+}
+
+export function examBrowserCodeReady() { return codePending }
+export function isExamBrowserCodePending() { return codeIsPending }
+
 // SEB Detection
 export const SEBService = {
   /**
@@ -33,12 +76,19 @@ export const SEBService = {
     this._extraKeywords = parseKeywords(value)
   },
 
+  _codeHash: '',
+
+  setExamBrowserCodeHash(hash) {
+    this._codeHash = hash || ''
+  },
+
   /**
    * Check if running in Safe Exam Browser or an Android exam browser app
    * Works for Windows, macOS, iOS and Android exam browsers
    * @param {string|string[]} [extraKeywords] admin keywords; defaults to the synced list
+   * @param {string} [codeHash] admin exam browser code hash; defaults to the synced one
    */
-  isSEBBrowser(extraKeywords) {
+  isSEBBrowser(extraKeywords, codeHash) {
     const userAgent = navigator.userAgent.toLowerCase()
     const isSEB = userAgent.includes('seb') ||
       userAgent.includes('safeexambrowser')
@@ -61,7 +111,11 @@ export const SEBService = {
     const keywords = extraKeywords !== undefined ? parseKeywords(extraKeywords) : this._extraKeywords
     const matchesAdminKeyword = keywords.some(k => userAgent.includes(k))
 
-    return isSEB || hasSEBAPI || isExamBrowser || isAndroidWebView || matchesAdminKeyword
+    const expectedHash = codeHash !== undefined ? (codeHash || '') : this._codeHash
+    const opened = storedExamBrowserHash()
+    const openedWithCode = !!expectedHash && !!opened && opened === expectedHash
+
+    return isSEB || hasSEBAPI || isExamBrowser || isAndroidWebView || matchesAdminKeyword || openedWithCode
   },
 
   /**

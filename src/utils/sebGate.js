@@ -1,4 +1,4 @@
-import { SEBService } from '../services/SEBService'
+import { SEBService, isExamBrowserCodePending } from '../services/SEBService'
 
 // "Wajib SEB" gate for mahasiswa accounts.
 //
@@ -58,7 +58,9 @@ export function isSebGateOn(config) {
 
 export function isSebBrowser(config) {
     try {
-        return SEBService.isSEBBrowser(config ? (config.examBrowserKeywords || '') : undefined)
+        return config
+            ? SEBService.isSEBBrowser(config.examBrowserKeywords || '', config.examBrowserCodeHash || '')
+            : SEBService.isSEBBrowser()
     } catch {
         return false
     }
@@ -88,6 +90,7 @@ export function clearBypass() {
 export function isBlockedHere(user, config) {
     return user?.role === 'mahasiswa'
         && isSebGateOn(config)
+        && !isExamBrowserCodePending()
         && !isSebBrowser(config)
         && !hasBypass(user.id)
 }

@@ -1,5 +1,6 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
 import { hashBypassPassword, isSebGateOn, isSebBrowser, grantBypass, SebRequiredError } from '../utils/sebGate'
+import { examBrowserCodeReady } from './SEBService'
 
 /**
  * Authentication Service for CAT Poltektrans
@@ -24,6 +25,7 @@ const isMultiDeviceRole = (role) => MULTI_DEVICE_ROLES.includes(role)
  */
 async function enforceSebGate(user, options = {}) {
     if (user?.role !== 'mahasiswa') return
+    await examBrowserCodeReady()
     const { data } = await supabase
         .from('app_settings')
         .select('value')
@@ -36,7 +38,7 @@ async function enforceSebGate(user, options = {}) {
     if (!bypass) {
         throw new SebRequiredError('SEB_REQUIRED',
             /android/i.test(navigator.userAgent)
-                ? 'Akun mahasiswa hanya bisa login menggunakan exam browser kampus. Jika Anda sudah memakai exam browser, laporkan ke admin dan buka halaman /cek-browser di aplikasi tersebut.'
+                ? 'Akun mahasiswa hanya bisa login menggunakan exam browser kampus. Jika Anda sudah memakai exam browser, buka ujian lewat link/QR exam browser dari admin.'
                 : 'Akun mahasiswa hanya bisa login menggunakan Safe Exam Browser (SEB).')
     }
     if (!config.sebBypassHash) {
